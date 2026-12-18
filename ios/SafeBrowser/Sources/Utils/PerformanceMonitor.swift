@@ -120,7 +120,6 @@ class PerformanceMonitor {
         let config = WKWebViewConfiguration()
 
         config.allowsInlineMediaPlayback = true
-        config.mediaTypesRequiringUserActionForPlayback = []
         config.allowsPictureInPictureMediaPlayback = true
         config.allowsAirPlayForMediaPlayback = true
 

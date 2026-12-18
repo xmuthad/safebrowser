@@ -24,15 +24,44 @@ struct BookmarkEntry: Codable, Identifiable {
 
 /// Manages user bookmarks with persistent storage
 /// Supports: adding, removing, searching, and organizing bookmarks
+/// iCloud sync via injected BookmarkSyncProvider (last-writer-wins by timestamp).
 class BookmarkManager {
     static let shared = BookmarkManager()
 
     private let logger = Logger(subsystem: "com.safechrome.browser", category: "bookmark")
     private var bookmarks: [BookmarkEntry] = []
     private let bookmarksKey = "Bookmarks"
+    private let lastModifiedKey = "Bookmarks.lastModified"
+
+    /// Sync provider. Defaults to iCloud; can be replaced with LocalBookmarkSyncProvider for tests.
+    var syncProvider: BookmarkSyncProvider? {
+        didSet { setupSync() }
+    }
+
+    private var localLastModified: Date {
+        get {
+            let ts = UserDefaults.standard.double(forKey: lastModifiedKey)
+            return ts > 0 ? Date(timeIntervalSince1970: ts) : .distantPast
+        }
+        set {
+            UserDefaults.standard.set(newValue.timeIntervalSince1970, forKey: lastModifiedKey)
+        }
+    }
 
     private init() {
         loadBookmarks()
+        // Default to iCloud sync
+        syncProvider = iCloudBookmarkSyncProvider()
+        setupSync()
+        mergeFromRemoteIfNeeded()
+    }
+
+    /// Testing-only initializer.
+    init(syncProvider: BookmarkSyncProvider?) {
+        self.syncProvider = syncProvider
+        loadBookmarks()
+        setupSync()
+        mergeFromRemoteIfNeeded()
     }
 
     var allBookmarks: [BookmarkEntry] {
@@ -85,6 +114,9 @@ class BookmarkManager {
         do {
             let data = try JSONEncoder().encode(bookmarks)
             UserDefaults.standard.set(data, forKey: bookmarksKey)
+            let now = Date()
+            localLastModified = now
+            syncProvider?.push(bookmarks: bookmarks, lastModified: now)
         } catch {
             logger.error("Failed to save bookmarks: \(error.localizedDescription)")
         }
@@ -102,6 +134,30 @@ class BookmarkManager {
         } catch {
             logger.error("Failed to load bookmarks: \(error.localizedDescription)")
             bookmarks = []
+        }
+    }
+
+    // MARK: - Sync
+
+    private func setupSync() {
+        syncProvider?.observeRemoteChanges { [weak self] in
+            self?.mergeFromRemoteIfNeeded()
+        }
+    }
+
+    /// Pull remote bookmarks; if their timestamp is newer, replace local data.
+    private func mergeFromRemoteIfNeeded() {
+        guard let remote = syncProvider?.pull() else { return }
+        if remote.lastModified > localLastModified {
+            logger.info("Remote bookmarks are newer, replacing local (remote=\(remote.lastModified), local=\(self.localLastModified))")
+            guard let data = try? JSONEncoder().encode(remote.bookmarks) else {
+                logger.error("Failed to encode remote bookmarks, keeping local data")
+                return
+            }
+            // Persist locally without re-pushing
+            UserDefaults.standard.set(data, forKey: bookmarksKey)
+            bookmarks = remote.bookmarks
+            localLastModified = remote.lastModified
         }
     }
 }

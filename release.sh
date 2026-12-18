@@ -64,16 +64,25 @@ xcodegen generate
 # Build project
 echo -e "${GREEN}Building project...${NC}"
 
-# Find available simulator
-SIMULATOR=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | awk '{print $1, $2, $3}')
-echo "Using simulator: $SIMULATOR"
+# Use generic simulator destination to avoid hardcoding device names.
+DESTINATION='generic/platform=iOS Simulator'
+echo "Using destination: $DESTINATION"
+
+# Run unit tests first; abort release on failure.
+echo -e "${GREEN}Running unit tests...${NC}"
+xcodebuild -project SafeBrowser.xcodeproj \
+    -scheme SafeBrowser \
+    -configuration Debug \
+    -destination "$DESTINATION" \
+    CODE_SIGNING_ALLOWED=NO \
+    test 2>&1 | tail -30
 
 # Build Debug
 echo -e "${GREEN}Building Debug...${NC}"
 xcodebuild -project SafeBrowser.xcodeproj \
     -scheme SafeBrowser \
     -configuration Debug \
-    -destination 'platform=iOS Simulator,name=iPhone 15 Pro' \
+    -destination "$DESTINATION" \
     CODE_SIGNING_ALLOWED=NO \
     build 2>&1 | tail -10
 
@@ -82,7 +91,7 @@ echo -e "${GREEN}Building Release...${NC}"
 xcodebuild -project SafeBrowser.xcodeproj \
     -scheme SafeBrowser \
     -configuration Release \
-    -destination 'platform=iOS Simulator,name=iPhone 15 Pro' \
+    -destination "$DESTINATION" \
     CODE_SIGNING_ALLOWED=NO \
     build 2>&1 | tail -10
 

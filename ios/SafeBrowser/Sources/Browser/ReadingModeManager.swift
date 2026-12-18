@@ -218,6 +218,68 @@ class ReadingModeManager: NSObject {
         }
     }
 
+    // MARK: - Synchronous HTML extraction (for testing)
+
+    /// Extracts article content from raw HTML string without a WKWebView.
+    /// Uses simple heuristics: looks for <article>, <p> tags, and <title>.
+    func extractArticle(from html: String, url: URL) -> ArticleContent? {
+        guard !html.isEmpty else { return nil }
+
+        // Extract title from <title> tag
+        let title: String
+        if let titleRange = html.range(of: "<title>"),
+           let titleEndRange = html.range(of: "</title>") {
+            title = String(html[titleRange.upperBound..<titleEndRange.lowerBound])
+        } else {
+            title = ""
+        }
+
+        // Extract text from <p> tags
+        var content = ""
+        var searchRange = html.startIndex..<html.endIndex
+        while let pStart = html.range(of: "<p", range: searchRange),
+              let pTagEnd = html.range(of: ">", range: pStart.upperBound..<html.endIndex),
+              let pClose = html.range(of: "</p>", range: pTagEnd.upperBound..<html.endIndex) {
+            let rawText = String(html[pTagEnd.upperBound..<pClose.lowerBound])
+            // Strip inner HTML tags
+            let cleanedText = rawText.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            if !cleanedText.trimmingCharacters(in: .whitespaces).isEmpty {
+                content += cleanedText.trimmingCharacters(in: .whitespaces) + "\n\n"
+            }
+            searchRange = pClose.upperBound..<html.endIndex
+        }
+
+        // If too little content, also try <article> body
+        if content.count < 100 {
+            if let articleStart = html.range(of: "<article"),
+               let articleTagEnd = html.range(of: ">", range: articleStart.upperBound..<html.endIndex),
+               let articleClose = html.range(of: "</article>", range: articleTagEnd.upperBound..<html.endIndex) {
+                let rawBody = String(html[articleTagEnd.upperBound..<articleClose.lowerBound])
+                let cleaned = rawBody.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+                    .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespaces)
+                if cleaned.count > content.count {
+                    content = cleaned
+                }
+            }
+        }
+
+        guard content.count > 50 || !title.isEmpty else { return nil }
+        guard !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+
+        return ArticleContent(
+            title: title,
+            author: nil,
+            publishDate: nil,
+            content: content.trimmingCharacters(in: .whitespacesAndNewlines),
+            url: url,
+            imageURL: nil,
+            articleImages: [],
+            estimatedReadTime: max(1, content.split(separator: " ").count / 200),
+            videoURL: nil
+        )
+    }
+
     func generateHTML(for article: ArticleContent) -> String {
         let prefs = getPreferences()
 

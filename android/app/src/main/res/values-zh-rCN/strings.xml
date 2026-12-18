@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">安全浏览器</string>
+
+    <!-- Navigation -->
+    <string name="back">返回</string>
+    <string name="forward">前进</string>
+    <string name="refresh">刷新</string>
+    <string name="home">主页</string>
+    <string name="more">更多</string>
+
+    <!-- Address Bar -->
+    <string name="address_placeholder">搜索或输入网址</string>
+    <string name="secure">安全</string>
+    <string name="not_secure">不安全</string>
+
+    <!-- Menu -->
+    <string name="menu">菜单</string>
+    <string name="bookmarks">书签</string>
+    <string name="history">历史记录</string>
+    <string name="downloads">下载</string>
+    <string name="settings">设置</string>
+    <string name="share">分享</string>
+    <string name="find_in_page">页面搜索</string>
+    <string name="reading_mode">阅读模式</string>
+    <string name="desktop_site">桌面版网站</string>
+    <string name="add_bookmark">添加书签</string>
+    <string name="remove_bookmark">删除书签</string>
+
+    <!-- Bookmarks -->
+    <string name="bookmark_added">书签已添加</string>
+    <string name="bookmark_removed">书签已删除</string>
+    <string name="no_bookmarks">暂无书签</string>
+
+    <!-- History -->
+    <string name="no_history">暂无历史记录</string>
+    <string name="clear_history">清除历史</string>
+    <string name="history_cleared">历史已清除</string>
+
+    <!-- Downloads -->
+    <string name="download">下载</string>
+    <string name="downloading">下载中…</string>
+    <string name="download_complete">下载完成</string>
+    <string name="download_failed">下载失败</string>
+    <string name="no_downloads">暂无下载</string>
+
+    <!-- Reading Mode -->
+    <string name="no_article">未找到文章</string>
+    <string name="no_article_message">此页面不包含可阅读的文章内容。</string>
+    <string name="font_size">字体大小</string>
+    <string name="theme">主题</string>
+    <string name="light">浅色</string>
+    <string name="sepia">羊皮纸</string>
+    <string name="dark">深色</string>
+
+    <!-- Security -->
+    <string name="security">安全</string>
+    <string name="force_https">强制HTTPS</string>
+    <string name="block_ads">拦截广告</string>
+    <string name="block_trackers">拦截追踪器</string>
+    <string name="private_browsing">隐私浏览</string>
+    <string name="clear_on_exit">退出时清除</string>
+    <string name="blocked">网站被拦截</string>
+    <string name="blocked_message">此网站已被您的安全设置拦截。</string>
+
+    <!-- Errors -->
+    <string name="error">错误</string>
+    <string name="invalid_url">无效网址</string>
+    <string name="invalid_url_message">请输入有效的网址或搜索词。</string>
+    <string name="ok">确定</string>
+    <string name="cancel">取消</string>
+    <string name="close">关闭</string>
+
+    <!-- Video -->
+    <string name="video">视频</string>
+    <string name="no_video">未找到视频</string>
+    <string name="no_video_message">此页面上未找到视频。</string>
+    <string name="fullscreen">全屏</string>
+    <string name="pip">画中画</string>
+</resources>

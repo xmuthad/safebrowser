@@ -30,6 +30,7 @@ private enum LayoutConstant {
 class BrowserViewController: UIViewController {
 
     private let logger = Logger(subsystem: "com.safechrome.browser", category: "browser")
+    private let tabManager = TabManager.shared
 
     private var webView: WKWebView!
     private var progressView: UIProgressView!
@@ -46,6 +47,7 @@ class BrowserViewController: UIViewController {
     private var historyButton: UIBarButtonItem!
     private var readingModeButton: UIBarButtonItem!
     private var moreButton: UIBarButtonItem!
+    private var tabsButton: UIBarButtonItem!
     private var securityIcon: UIImageView!
     private var addressBarContainer: UIView!
 
@@ -185,6 +187,13 @@ class BrowserViewController: UIViewController {
             accessibilityHint: Localized.Accessibility.moreHint
         )
 
+        tabsButton = createBarButton(
+            systemName: "square.on.square",
+            action: { [weak self] in self?.showTabOverview() },
+            accessibilityLabel: "Tabs",
+            accessibilityHint: "Show open tabs"
+        )
+
         let flexibleSpace = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
         let fixedSpace = UIBarButtonItem(barButtonSystemItem: .fixedSpace, target: nil, action: nil)
         fixedSpace.width = 15
@@ -197,6 +206,8 @@ class BrowserViewController: UIViewController {
             flexibleSpace,
             homeButton,
             flexibleSpace,
+            tabsButton,
+            fixedSpace,
             moreButton
         ]
 
@@ -308,7 +319,6 @@ class BrowserViewController: UIViewController {
     private func setupWebView() {
         let configuration = PerformanceMonitor.shared.optimizeWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.allowsPictureInPictureMediaPlayback = true
         configuration.allowsAirPlayForMediaPlayback = true
 
@@ -316,7 +326,13 @@ class BrowserViewController: UIViewController {
         preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.preferences = preferences
 
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        // Bootstrap TabManager with the shared configuration.
+        tabManager.delegate = self
+        tabManager.bootstrap(configuration: configuration)
+
+        // Use the current tab's webView as the active view.
+        guard let currentTab = tabManager.currentTab else { fatalError("TabManager bootstrap failed") }
+        webView = currentTab.webView
         webView.translatesAutoresizingMaskIntoConstraints = false
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -1068,9 +1084,10 @@ extension BrowserViewController: WKNavigationDelegate {
         updateSecurityIcon(url: webView.url)
 
         if let url = webView.url {
-            webView.evaluateJavaScript("document.title") { result, _ in
+            webView.evaluateJavaScript("document.title") { [weak self] result, _ in
                 let title = result as? String ?? ""
                 HistoryManager.shared.addEntry(url: url, title: title)
+                self?.tabManager.updateCurrentTab(title: title, url: url)
             }
         }
 
@@ -1318,5 +1335,131 @@ class DownloadsViewController: UIViewController, UITableViewDelegate, UITableVie
         let alert = UIAlertController(title: Localized.Error.generic, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: Localized.Error.ok, style: .default))
         present(alert, animated: true)
+    }
+}
+
+// MARK: - Tab Management UI
+
+extension BrowserViewController {
+
+    fileprivate func showTabOverview() {
+        let alert = UIAlertController(title: "Tabs (\(tabManager.tabCount))", message: nil, preferredStyle: .actionSheet)
+
+        for (index, tab) in tabManager.tabs.enumerated() {
+            let title = tab.title.isEmpty ? (tab.url?.host ?? "New Tab") : tab.title
+            let isCurrent = index == tabManager.currentIndex
+            let label = isCurrent ? "\u{25CF} \(title)" : title
+            alert.addAction(UIAlertAction(title: label, style: .default) { [weak self] _ in
+                self?.switchToTab(at: index)
+            })
+        }
+
+        alert.addAction(UIAlertAction(title: "+ New Tab", style: .default) { [weak self] _ in
+            self?.openNewTab()
+        })
+
+        if tabManager.tabCount > 1 {
+            alert.addAction(UIAlertAction(title: "Close Current Tab", style: .destructive) { [weak self] _ in
+                self?.closeCurrentTab()
+            })
+        }
+
+        alert.addAction(UIAlertAction(title: Localized.Error.cancel, style: .cancel))
+
+        if let popover = alert.popoverPresentationController {
+            popover.barButtonItem = tabsButton
+        }
+
+        present(alert, animated: true)
+    }
+
+    private func openNewTab() {
+        let config = webView.configuration
+        let tab = tabManager.addNewTab(configuration: config, url: URL(string: "https://www.google.com"))
+        switchToWebView(tab.webView)
+    }
+
+    private func closeCurrentTab() {
+        let config = webView.configuration
+        tabManager.closeCurrentTab(configuration: config)
+        if let current = tabManager.currentTab {
+            switchToWebView(current.webView)
+        }
+    }
+
+    private func switchToTab(at index: Int) {
+        tabManager.switchToTab(at: index)
+        if let current = tabManager.currentTab {
+            switchToWebView(current.webView)
+        }
+    }
+
+    private func switchToWebView(_ newWebView: WKWebView) {
+        guard newWebView !== webView else { return }
+
+        // Remove old webView from hierarchy
+        webView.removeFromSuperview()
+
+        // Set up new webView
+        webView = newWebView
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        view.insertSubview(webView, belowSubview: progressView)
+
+        // Reapply constraints
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: progressView.bottomAnchor),
+            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            webView.bottomAnchor.constraint(equalTo: toolBar.topAnchor)
+        ])
+
+        // Update UI state
+        // Lazily restored tabs have no webView.url until their pending load starts.
+        let displayedURL = webView.url ?? tabManager.currentTab?.url
+        urlTextField.text = displayedURL?.absoluteString
+        updateSecurityIcon(url: displayedURL)
+        updateNavigationButtons()
+        updateTabsButtonTitle()
+
+        // Re-observe progress
+        progressObservation?.invalidate()
+        progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] wv, change in
+            guard let progress = change.newValue else { return }
+            DispatchQueue.main.async {
+                self?.progressView.progress = Float(progress)
+                self?.progressView.isHidden = progress >= 1.0
+            }
+        }
+    }
+
+    private func updateTabsButtonTitle() {
+        tabsButton.title = "\(tabManager.tabCount)"
+    }
+}
+
+// MARK: - TabManagerDelegate
+
+extension BrowserViewController: TabManagerDelegate {
+    func tabManager(_ manager: TabManager, didSwitchTo tab: Tab) {
+        // Handled by switchToWebView when called explicitly
+    }
+
+    func tabManager(_ manager: TabManager, didAdd tab: Tab) {
+        updateTabsButtonTitle()
+    }
+
+    func tabManager(_ manager: TabManager, didRemove tab: Tab, at index: Int) {
+        updateTabsButtonTitle()
+    }
+
+    func tabManager(_ manager: TabManager, didUpdate tab: Tab) {
+        // Title/URL updated, UI already refreshed via didFinish
+    }
+
+    func tabManagerDidUpdateTabCount(_ manager: TabManager) {
+        updateTabsButtonTitle()
     }
 }

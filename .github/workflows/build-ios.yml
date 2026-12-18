@@ -15,7 +15,6 @@ env:
   IOS_VERSION: '17.0'
   XCODE_VERSION: '16.0'
   SCHEME: 'SafeBrowser'
-  SIMULATOR: 'iPhone 15'
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
 
 jobs:
@@ -27,7 +26,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Get tag version
+      - name: Get build version
         id: get_tag
         run: |
           if [ -n "${{ github.event.inputs.tag }}" ]; then
@@ -39,7 +38,8 @@ jobs:
           else
             VERSION="build-${{ github.run_id }}"
           fi
-          VERSION="${VERSION//\//-}"
+          # Sanitize: artifact name disallows / \ : * ? " < > |
+          VERSION=$(printf '%s' "$VERSION" | sed -E 's/[^a-zA-Z0-9._-]/-/g')
           echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
           echo "Build version: $VERSION"
 
@@ -48,100 +48,132 @@ jobs:
         with:
           xcode-version: ${{ env.XCODE_VERSION }}
 
-      - name: Verify Xcode & Find Simulator
-        id: find_sim
+      - name: Ensure iOS Simulator runtime
         run: |
+          set -euo pipefail
           xcodebuild -version
-          echo "Available simulators:"
-          xcrun simctl list devices available | grep "iPhone"
-          # Extract simulator name and ID using awk
-          SIMULATOR_INFO=$(xcrun simctl list devices available | grep "iPhone" | head -1)
-          SIMULATOR_NAME=$(echo "$SIMULATOR_INFO" | awk '{print $1" "$2" "$3}')
-          SIMULATOR_ID=$(echo "$SIMULATOR_INFO" | awk -F'(' '{print $2}' | awk -F')' '{print $1}')
-          if [ -z "$SIMULATOR_NAME" ] || ! echo "$SIMULATOR_NAME" | grep -q "iPhone"; then
-            SIMULATOR_NAME="iPhone 15"
-            SIMULATOR_ID=""
+          echo "=== Installed runtimes (before) ==="
+          xcrun simctl list runtimes || true
+
+          has_ios_runtime() {
+            xcrun simctl list runtimes 2>/dev/null \
+              | grep -E 'iOS [0-9.]+ .* com\.apple\.CoreSimulator\.SimRuntime\.iOS-' >/dev/null
+          }
+
+          if has_ios_runtime; then
+            echo "iOS Simulator runtime already installed."
+          else
+            echo "iOS Simulator runtime missing, downloading via xcodebuild..."
+            # Do NOT pass -quiet, it hides progress and obscures real errors.
+            xcodebuild -downloadPlatform iOS
           fi
-          echo "SIMULATOR_NAME=$SIMULATOR_NAME" >> $GITHUB_OUTPUT
-          echo "SIMULATOR_ID=$SIMULATOR_ID" >> $GITHUB_OUTPUT
-          echo "Using simulator: $SIMULATOR_NAME (ID: $SIMULATOR_ID)"
+
+          echo "=== Installed runtimes (after) ==="
+          xcrun simctl list runtimes
+
+          if ! has_ios_runtime; then
+            echo "::error::iOS Simulator runtime is still missing after download attempt."
+            exit 1
+          fi
 
       - name: Install XcodeGen
         run: |
-          cd ios
           which xcodegen || brew install xcodegen
           xcodegen --version
 
       - name: Generate Xcode project
+        working-directory: ios
         run: |
-          cd ios
           xcodegen generate
           ls -la *.xcodeproj
 
+      - name: Cache DerivedData
+        uses: actions/cache@v4
+        with:
+          path: ios/DerivedData
+          key: ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ hashFiles('ios/project.yml', 'ios/SafeBrowser/**/*.swift', 'ios/SafeBrowser/Resources/Info.plist') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-
+
       - name: Build iOS project (Debug)
-        id: build_debug
+        working-directory: ios
         run: |
-          cd ios
-          if [ -n "${{ steps.find_sim.outputs.SIMULATOR_ID }}" ]; then
-            DESTINATION="id=${{ steps.find_sim.outputs.SIMULATOR_ID }}"
-          else
-            DESTINATION="platform=iOS Simulator,name=${{ steps.find_sim.outputs.SIMULATOR_NAME }}"
-          fi
-          xcodebuild -project SafeBrowser.xcodeproj \
-            -scheme ${{ env.SCHEME }} \
+          xcodebuild \
+            -project SafeBrowser.xcodeproj \
+            -scheme "${{ env.SCHEME }}" \
             -configuration Debug \
-            -destination "$DESTINATION" \
+            -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath ./DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             build
 
       - name: Build iOS project (Release)
-        id: build_release
+        working-directory: ios
         run: |
-          cd ios
-          if [ -n "${{ steps.find_sim.outputs.SIMULATOR_ID }}" ]; then
-            DESTINATION="id=${{ steps.find_sim.outputs.SIMULATOR_ID }}"
-          else
-            DESTINATION="platform=iOS Simulator,name=${{ steps.find_sim.outputs.SIMULATOR_NAME }}"
-          fi
-          xcodebuild -project SafeBrowser.xcodeproj \
-            -scheme ${{ env.SCHEME }} \
+          xcodebuild \
+            -project SafeBrowser.xcodeproj \
+            -scheme "${{ env.SCHEME }}" \
             -configuration Release \
-            -destination "$DESTINATION" \
+            -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath ./DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             build
 
-      - name: List build artifacts
+      - name: Archive (unsigned)
+        working-directory: ios
         run: |
-          cd ios
-          echo "=== Build Artifacts ==="
-          if [ -d "./DerivedData/Build/Products" ]; then
-            ls -la ./DerivedData/Build/Products/
-            find ./DerivedData/Build/Products -name "*.app" -type d
-          else
-            echo "No DerivedData/Build/Products found"
-            find . -name "*.app" -type d 2>/dev/null
-          fi
+          mkdir -p build
+          # Archive against generic iOS device target. Without signing, the
+          # archive itself succeeds; exportArchive (.ipa) needs a signing
+          # identity, so we only ship the .xcarchive in CI.
+          xcodebuild \
+            -project SafeBrowser.xcodeproj \
+            -scheme "${{ env.SCHEME }}" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath ./build/SafeBrowser.xcarchive \
+            -derivedDataPath ./DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            archive
 
-      - name: Upload build artifacts
+      - name: List build artifacts
+        working-directory: ios
+        run: |
+          echo "=== DerivedData/Build/Products ==="
+          if [ -d "./DerivedData/Build/Products" ]; then
+            find ./DerivedData/Build/Products -maxdepth 3 -name "*.app" -type d
+          fi
+          echo "=== Archive ==="
+          ls -la ./build || true
+
+      - name: Upload .app artifacts
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: SafeBrowser-build-${{ steps.get_tag.outputs.VERSION }}
+          name: SafeBrowser-app-${{ steps.get_tag.outputs.VERSION }}
           path: ios/DerivedData/Build/Products/
+          retention-days: 14
+
+      - name: Upload xcarchive
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SafeBrowser-xcarchive-${{ steps.get_tag.outputs.VERSION }}
+          path: ios/build/SafeBrowser.xcarchive
           retention-days: 14
 
       - name: Build Summary
         if: success()
         run: |
-          echo "## ✅ Build Successful" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "| Property | Value |" >> $GITHUB_STEP_SUMMARY
-          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
-          echo "| Version | ${{ steps.get_tag.outputs.VERSION }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Configuration | Debug + Release |" >> $GITHUB_STEP_SUMMARY
-          echo "| iOS Target | ${{ env.IOS_VERSION }} |" >> $GITHUB_STEP_SUMMARY
-          echo "| Xcode | ${{ env.XCODE_VERSION }} |" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "Build artifacts uploaded successfully!" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## Build Successful"
+            echo ""
+            echo "| Property | Value |"
+            echo "|----------|-------|"
+            echo "| Version | ${{ steps.get_tag.outputs.VERSION }} |"
+            echo "| Configuration | Debug + Release + Archive |"
+            echo "| iOS Target | ${{ env.IOS_VERSION }} |"
+            echo "| Xcode | ${{ env.XCODE_VERSION }} |"
+          } >> $GITHUB_STEP_SUMMARY

@@ -240,7 +240,7 @@ extension VideoDownloadManager: URLSessionDownloadDelegate {
         downloadProgress.removeValue(forKey: taskIdentifier)
     }
 
-    private func sanitizeFileName(_ fileName: String) -> String {
+    func sanitizeFileName(_ fileName: String) -> String {
         var sanitized = fileName
         let invalidCharacters = CharacterSet(charactersIn: "/\\?%*|\"<>:")
         sanitized.unicodeScalars.filter { invalidCharacters.contains($0) }.forEach { _ in

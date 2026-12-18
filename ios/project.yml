@@ -26,6 +26,8 @@ targets:
         type: group
       - path: SafeBrowser/Resources
         type: group
+    entitlements:
+      path: SafeBrowser/Resources/SafeBrowser.entitlements
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.safechrome.browser
@@ -34,6 +36,7 @@ targets:
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         SUPPORTS_MACCATALYST: NO
         TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_ENTITLEMENTS: SafeBrowser/Resources/SafeBrowser.entitlements
 
   SafeBrowserTests:
     type: bundle.unit-test
