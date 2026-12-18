@@ -46,13 +46,17 @@ DerivedData/
 .vscode/
 *.xcodeproj/
 
-## Android (if you plan to use it later)
-# android/app/build
-# android/.gradle
-# android/local.properties
-# android/*.iml
-# android/captures/
-# android/.idea/
+## Android
+# Gradle cache and build output
+.gradle/
+build/
+# Machine-specific SDK path
+local.properties
+# Native / Kotlin build caches
+.cxx/
+.kotlin/
+*.iml
+captures/
 
 ## Logs
 *.log
@@ -79,7 +83,8 @@ DerivedData/
 *.key
 credentials.json
 google-services.json
-AndroidManifest.xml
+*.jks
+*.keystore
 
 ## Crashlytics
 # crashlytics.properties
